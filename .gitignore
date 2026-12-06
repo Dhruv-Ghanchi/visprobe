@@ -1,0 +1,9 @@
+node_modules/
+__pycache__/
+.pytest_cache/
+data/
+.env
+artifacts/datasets/*
+!artifacts/datasets/benchmark_s2026_n10/
+!artifacts/benchmark/
+frontend/dist/

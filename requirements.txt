@@ -1,0 +1,12 @@
+# Exact versions. The rendering stack (matplotlib, numpy, Pillow, Playwright/Chromium) is pinned to the versions that
+# rendered artifacts/datasets/benchmark_s2026_n10, (scene graphs, ground truth and chart pixels match on Docker; see TECHNICAL_EXPLANATION.md section 8).
+matplotlib==3.10.8
+numpy==2.4.6
+pillow==12.3.0
+playwright==1.60.0
+# API / tests
+fastapi==0.165.0
+uvicorn[standard]==0.55.0
+pydantic==2.14.4
+python-dotenv==1.2.4
+pytest==9.2.0

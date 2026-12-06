@@ -1,0 +1,35 @@
+services:
+  visprobe:
+    build: .
+    image: visprobe:latest
+    container_name: visprobe
+    ports:
+      - "${VISPROBE_PORT:-8000}:8000"          # UI + API: http://localhost:${VISPROBE_PORT:-8000}   (API docs: /docs)
+    environment:             # values come from ./.env; with no provider key the UI shows the first-run setup screen
+      VISPROBE_DB: /app/data/visprobe.db
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODELS: ${GEMINI_MODELS:-gemini-3.5-flash-lite,gemini-3.1-flash-lite}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODELS: ${OPENROUTER_MODELS:-}
+      OPENROUTER_DISCOVERY: ${OPENROUTER_DISCOVERY:-1}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      NVIDIA_MODELS: ${NVIDIA_MODELS:-nvidia/nemotron-3.5-super-vl-120b-a12b,nvidia/nemotron-3-nano-omni-30b-a3b-reasoning}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODELS: ${GROQ_MODELS:-qwen/qwen3.8-27b}
+      VLM_FALLBACK: ${VLM_FALLBACK:-1}
+      CUSTOM_VLM_BASE_URL: ${CUSTOM_VLM_BASE_URL:-}
+      CUSTOM_VLM_API_KEY: ${CUSTOM_VLM_API_KEY:-}
+      CUSTOM_VLM_MODELS: ${CUSTOM_VLM_MODELS:-}
+      VLM_MODE: ${VLM_MODE:-live}
+      VLM_PACING_S: ${VLM_PACING_S:-1.5}
+      VLM_TIMEOUT_S: ${VLM_TIMEOUT_S:-60}
+      VLM_MAX_TOKENS: ${VLM_MAX_TOKENS:-2048}
+      LIVE_OPENROUTER_MODEL: ${LIVE_OPENROUTER_MODEL:-}
+      LIVE_GEMINI_MODEL: ${LIVE_GEMINI_MODEL:-}
+    volumes:
+      - visprobe_data:/app/data                       # SQLite (runs, results, human audits, VLM cache)
+      - visprobe_datasets:/app/artifacts/datasets     # generated images (pre-populated with the benchmark dataset)
+    restart: unless-stopped
+volumes:
+  visprobe_data:
+  visprobe_datasets:
