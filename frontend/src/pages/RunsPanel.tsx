@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { api, links } from "../api/client";
 import { EmptyState, StatusBadge, Tone } from "../components/ui";
+import { theme } from "../theme";
 
 const ACTIVE = ["queued", "running"];
 const RESUMABLE = ["paused", "paused_quota", "incomplete", "failed"];
@@ -30,12 +31,17 @@ function shortError(r: any): string {
 function Progress({ r }: { r: any }) {
   const done = r.n_done ?? 0, total = r.n_total ?? 0;
   const pct = total ? Math.round((100 * done) / total) : 0;
-  return <div style={{ minWidth: 160 }}>
-    <div style={{ height: 6, borderRadius: 3, background: "var(--line)", overflow: "hidden" }}>
-      <div style={{ width: `${pct}%`, height: "100%", background: r.status === "completed" ? "var(--ok)" : "var(--brand)", transition: "width .4s" }} />
+  return (
+    <div className="min-w-[150px]">
+      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+        <div
+          className={`h-full transition-all duration-300 ${r.status === "completed" ? "bg-emerald-500" : "bg-indigo-600"}`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <div className="mt-1 font-mono text-xs text-slate-500">{done}/{total} tasks · {pct}%</div>
     </div>
-    <div className="small mute" style={{ fontFamily: "var(--mono)", marginTop: 3 }}>{done}/{total} tasks · {pct}%</div>
-  </div>;
+  );
 }
 
 /** Launch real-model evaluations, watch them live, resume paused ones, compare finished/partial runs. */
@@ -47,6 +53,7 @@ export default function RunsPanel({ ds, onChange }: { ds: string; onChange?: () 
   const [limit, setLimit] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const wasActive = useRef(false);
 
   const loadModels = (refresh = false) => api.models(refresh).then((m: any[]) => {
@@ -85,87 +92,147 @@ export default function RunsPanel({ ds, onChange }: { ds: string; onChange?: () 
   const ranked = [...runs].sort((a, b) => (ACTIVE.includes(b.status) ? 1 : 0) - (ACTIVE.includes(a.status) ? 1 : 0)
     || ((b.summary?.overall_acc ?? -1) - (a.summary?.overall_acc ?? -1)));
 
-  return <>
-    <div className="vp-card">
-      <div className="vp-card-header">
-        <h2 className="vp-card-title">Evaluate a model</h2>
-        <button type="button" className="vp-btn" onClick={() => loadModels(true)} title="Re-query OpenRouter for free vision models">Refresh model list</button>
-      </div>
-      <p className="vp-kpi-meta" style={{ margin: "0 0 12px" }}>
-        Every call goes to the real provider API. Responses are cached in SQLite, so re-running the same model on the same tasks costs nothing.
-        Free tiers have daily quotas: a run that hits one pauses with status <b>paused · daily quota</b> and can be resumed later without repeating finished tasks.
-      </p>
-      <div className="vp-toolbar" style={{ alignItems: "flex-end", flexWrap: "wrap", gap: 12 }}>
-        <div style={{ flex: "2 1 320px" }}>
-          <label className="f" style={{ marginTop: 0 }}>Model</label>
-          <select value={model} onChange={e => setModel(e.target.value)} disabled={!models.length}>
-            {!models.length && <option value="">no models — add a provider key to .env</option>}
-            {groups.map(([prov, ms]: [string, any[]]) => <optgroup key={prov} label={PROVIDER_LABEL[prov] || prov}>
-              {ms.map(m => <option key={m.id} value={m.id} disabled={!m.available}>{m.label}{m.label !== m.id ? ` — ${m.id}` : ""}{m.available ? "" : " (key missing)"}</option>)}
-            </optgroup>)}
-          </select>
+  return (
+    <div className="space-y-6">
+      {/* Sleek Quick Launch Bar */}
+      <div className={theme.card}>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className={theme.h2}>Evaluate a Model</h2>
+            <p className={theme.muted}>Cached in SQLite—re-running the same tasks costs zero quota.</p>
+          </div>
+          <button type="button" className={theme.btnSecondary} onClick={() => loadModels(true)} title="Re-query OpenRouter for free vision models">
+            Refresh models
+          </button>
         </div>
-        <div style={{ flex: "0 1 140px" }}>
-          <label className="f" style={{ marginTop: 0 }} title="Evaluate only the first N tasks of the fixed task order">Task limit</label>
-          <input type="number" min={1} placeholder="all" value={limit} onChange={e => setLimit(e.target.value)} />
-        </div>
-        <label style={{ display: "flex", gap: 6, alignItems: "center", paddingBottom: 8 }} title="Run the 2-stage perception / reasoning probe on every failure (2 extra calls per failure)">
-          <input type="checkbox" checked={diag} onChange={e => setDiag(e.target.checked)} /> 2-stage diagnostics
-        </label>
-        <button type="button" className="vp-btn vp-btn--primary" disabled={!ds || !model || busy || !anyAvailable} onClick={start}>
-          {busy ? "Starting…" : "Start evaluation"}
-        </button>
-      </div>
-      {err && <div className="vp-callout err" style={{ marginTop: 12 }}>{err}</div>}
-    </div>
 
-    <div className="vp-card">
-      <div className="vp-card-header">
-        <h2 className="vp-card-title">Leaderboard &amp; runs</h2>
-        <StatusBadge label={`${runs.length} RUN${runs.length === 1 ? "" : "S"}`} tone="neutral" />
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
+          <div className="flex-1">
+            <label className={theme.label}>Model</label>
+            <select value={model} onChange={e => setModel(e.target.value)} disabled={!models.length || !anyAvailable} className={theme.input}>
+              {(!models.length || !anyAvailable) && <option value="">No API keys configured — add a key to .env to run models</option>}
+              {groups.map(([prov, ms]: [string, any[]]) => (
+                <optgroup key={prov} label={PROVIDER_LABEL[prov] || prov}>
+                  {ms.map(m => (
+                    <option key={m.id} value={m.id} disabled={!m.available}>
+                      {m.label}{m.label !== m.id ? ` — ${m.id}` : ""}{m.available ? "" : " (key missing)"}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </div>
+          <div className="w-full lg:w-32">
+            <label className={theme.label} title="Evaluate only the first N tasks">Task limit</label>
+            <input type="number" min={1} placeholder="all" value={limit} onChange={e => setLimit(e.target.value)} className={theme.input} />
+          </div>
+          <label className="flex items-center gap-2 py-2 text-sm text-slate-700 cursor-pointer select-none" title="Run 2-stage perception/reasoning probe on failures">
+            <input type="checkbox" checked={diag} onChange={e => setDiag(e.target.checked)} className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500" />
+            2-stage probe
+          </label>
+          <button type="button" className={theme.btnPrimary} disabled={!ds || !model || busy || !anyAvailable} onClick={start}>
+            {busy ? "Starting…" : "Start evaluation"}
+          </button>
+        </div>
+        {err && <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">{err}</div>}
       </div>
-      {runs.length === 0 ? <EmptyState message="No evaluation runs on this dataset yet." /> :
-        <div className="vp-table-wrap"><table className="vp-table">
-          <thead><tr><th>Model</th><th>Status</th><th>Progress</th><th>Accuracy</th><th>Easy</th><th>Hard</th><th>CF pair acc</th><th>Abstention</th><th>Failures (P / R / C / F)</th><th>Avg latency</th><th></th></tr></thead>
-          <tbody>{ranked.map(r => {
-            const s = r.summary, fb = s?.failure_breakdown || {}, active = ACTIVE.includes(r.status);
-            return <React.Fragment key={r.id}>
-              <tr>
-                <td><div style={{ fontWeight: 600 }}>{r.model_name}</div><div className="small mute" style={{ fontFamily: "var(--mono)" }}>{r.id}{r.enable_diagnostics ? "" : " · no diagnostics"}</div></td>
-                <td><StatusBadge tone={TONE[r.status] || "neutral"} dot={active}>{STATUS_LABEL[r.status] || r.status}</StatusBadge></td>
-                <td><Progress r={r} /></td>
-                <td className="n"><b>{f1(s?.overall_acc)}</b></td>
-                <td className="n">{f1(s?.by_difficulty?.easy)}</td>
-                <td className="n">{f1(s?.by_difficulty?.hard)}</td>
-                <td className="n">{s ? `${f1(s.counterfactual_pair_acc)} (${s.counterfactual_pairs})` : "—"}</td>
-                <td className="n">{f1(s?.abstention_acc)}</td>
-                <td className="n">{s ? `${fb.PERCEPTION_ERROR || 0} / ${fb.REASONING_ERROR || 0} / ${fb.COMPOUND_ERROR || 0} / ${fb.FORMAT_ERROR || 0}` : "—"}</td>
-                <td className="n">{s?.avg_latency_ms ? `${s.avg_latency_ms} ms` : "—"}</td>
-                <td style={{ whiteSpace: "nowrap" }}>
-                  {RESUMABLE.includes(r.status) && <button type="button" className="vp-btn vp-btn--primary" onClick={() => resume(r.id)}>Resume</button>}{" "}
-                  {(r.n_done ?? 0) > 0 && <><a className="vp-btn" href={links.exportRun(r.id, "csv")}>CSV</a> <a className="vp-btn" href={links.exportRun(r.id, "json")}>JSON</a></>}
-                </td>
-              </tr>
-              {(active || r.error || (r.errors?.length ?? 0) > 0) && <tr><td colSpan={11} style={{ background: "var(--bg)" }}>
-                <div className="vp-meta" style={{ flexWrap: "wrap" }}>
-                  {active && <span>current task <code>{r.current_task || "—"}</code></span>}
-                  {active && <span>ETA {fmtEta(r.eta_s)}</span>}
-                  <span>errors this session: {r.n_errors ?? 0}</span>
-                  {r.error && <span style={{ color: r.status === "failed" ? "var(--err)" : "var(--flip)" }}>{shortError(r)}</span>}
+
+      {/* Ranked Podium + Expandable Cards */}
+      <div className={theme.card}>
+        <div className="mb-4 flex items-center justify-between gap-2">
+          <h2 className={theme.h2}>Leaderboard &amp; Runs</h2>
+          <StatusBadge label={`${runs.length} RUN${runs.length === 1 ? "" : "S"}`} tone="neutral" />
+        </div>
+
+        {runs.length === 0 ? (
+          <EmptyState message="No evaluation runs on this dataset yet." />
+        ) : (
+          <div className="space-y-3">
+            {ranked.map((r, idx) => {
+              const s = r.summary, active = ACTIVE.includes(r.status);
+              const isOpen = !!expanded[r.id];
+              const isTop = idx === 0 && s?.overall_acc != null;
+              return (
+                <div
+                  key={r.id}
+                  className={`rounded-xl border p-4 transition-colors ${
+                    isTop ? "border-indigo-200 bg-indigo-50/40" : "border-slate-200 bg-white hover:bg-slate-50/60"
+                  }`}
+                >
+                  <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${
+                        isTop ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-600"
+                      }`}>
+                        #{idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-slate-900 truncate">{r.model_name}</span>
+                          <StatusBadge tone={TONE[r.status] || "neutral"} dot={active}>
+                            {STATUS_LABEL[r.status] || r.status}
+                          </StatusBadge>
+                        </div>
+                        <div className="mt-0.5 font-mono text-xs text-slate-500">
+                          {r.id}{r.enable_diagnostics ? "" : " · no diagnostics"}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-6">
+                      <Progress r={r} />
+                      <div className="min-w-[70px]">
+                        <div className="text-xs uppercase tracking-wide text-slate-500">Accuracy</div>
+                        <div className="text-lg font-bold text-slate-900">{f1(s?.overall_acc)}</div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {RESUMABLE.includes(r.status) && (
+                        <button type="button" className={theme.btnPrimary} onClick={() => resume(r.id)}>Resume</button>
+                      )}
+                      {(r.n_done ?? 0) > 0 && (
+                        <>
+                          <a className={theme.btnSecondary} href={links.exportRun(r.id, "csv")}>CSV</a>
+                          <a className={theme.btnSecondary} href={links.exportRun(r.id, "json")}>JSON</a>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className={theme.btnSecondary}
+                        onClick={() => setExpanded(e => ({ ...e, [r.id]: !isOpen }))}
+                      >
+                        {isOpen ? "Hide ▴" : "Details ▾"}
+                      </button>
+                    </div>
+                  </div>
+
+                  {isOpen && (
+                    <div className="mt-4 grid grid-cols-2 gap-3 border-t border-slate-200/80 pt-3 text-xs sm:grid-cols-5">
+                      <div><span className="text-slate-500">Easy</span><div className="font-semibold text-slate-900">{f1(s?.by_difficulty?.easy)}</div></div>
+                      <div><span className="text-slate-500">Hard</span><div className="font-semibold text-slate-900">{f1(s?.by_difficulty?.hard)}</div></div>
+                      <div><span className="text-slate-500">CF Pair Acc</span><div className="font-semibold text-slate-900">{s ? `${f1(s.counterfactual_pair_acc)} (${s.counterfactual_pairs})` : "—"}</div></div>
+                      <div><span className="text-slate-500">Abstention</span><div className="font-semibold text-slate-900">{f1(s?.abstention_acc)}</div></div>
+                      <div><span className="text-slate-500">Avg Latency</span><div className="font-semibold text-slate-900">{s?.avg_latency_ms ? `${s.avg_latency_ms} ms` : "—"}</div></div>
+                    </div>
+                  )}
+
+                  {(active || r.error || (r.errors?.length ?? 0) > 0) && (
+                    <div className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                      <div className="flex flex-wrap items-center gap-3">
+                        {active && <span>Current task: <code className={theme.mono}>{r.current_task || "—"}</code></span>}
+                        {active && <span>ETA: {fmtEta(r.eta_s)}</span>}
+                        <span>Errors this session: {r.n_errors ?? 0}</span>
+                        {r.error && <span className={r.status === "failed" ? "text-rose-600 font-medium" : "text-amber-700 font-medium"}>{shortError(r)}</span>}
+                      </div>
+                    </div>
+                  )}
                 </div>
-                {r.error && r.error.length > 160 && <details style={{ marginTop: 6 }}>
-                  <summary className="small mute" style={{ cursor: "pointer" }}>Full provider message</summary>
-                  <pre className="vp-mono-box dark" style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}>{r.error}</pre>
-                </details>}
-                {(r.errors?.length ?? 0) > 0 && <details style={{ marginTop: 6 }}>
-                  <summary className="small mute" style={{ cursor: "pointer" }}>Last {Math.min(r.errors.length, 50)} errors</summary>
-                  <pre className="vp-mono-box dark" style={{ maxHeight: 220, overflow: "auto" }}>{r.errors.map((e: any) => typeof e === "string" ? e : `${e.task || ""}  ${e.error || JSON.stringify(e)}`).join("\n")}</pre>
-                </details>}
-              </td></tr>}
-            </React.Fragment>;
-          })}</tbody>
-        </table></div>}
-      <p className="small mute" style={{ margin: "10px 0 0" }}>Accuracies cover only the tasks evaluated so far (see Progress). P / R / C / F = perception / reasoning / compound / format failures.</p>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
-  </>;
+  );
 }
