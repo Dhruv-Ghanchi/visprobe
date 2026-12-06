@@ -1,5 +1,5 @@
 .PHONY: setup ui run test test-live benchmark generate docker docker-test docker-test-live clean
-setup:            ## local install (Python 3.10+, Node 18+)
+setup:            ## local install (Python 3.11+, Node 18+)
 	pip install -r requirements.txt && python -m playwright install chromium
 	cd frontend && npm install && npm run build
 ui:

@@ -52,7 +52,12 @@ make test-live # real API calls (skips providers without a key)
 make generate SEED=42 N=5     # CLI generation -> artifacts/datasets/cli_42/
 make benchmark # reproduce / resume the shipped benchmark
 ```
-Requires Python 3.10+ and Node 18+.
+Requires Python 3.11+ (the pinned numpy 2.4.6 has no 3.10 build) and Node 18+. Without `make` (e.g. on Windows):
+```bash
+pip install -r requirements.txt && python -m playwright install chromium
+cd frontend && npm install && npm run build && cd ..
+uvicorn backend.main:app --port 8000
+```
 
 ### Frontend development
 The UI is React 19 + TypeScript in `frontend/src`, bundled by esbuild (`frontend/build.mjs`) into `frontend/dist/`. The API serves that folder at `/`, so there is no separate dev server. `frontend/dist/` is a build output and is not committed.
