@@ -1,18 +1,18 @@
 import React, { useEffect, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { api } from "../api/client";
 import { Card, CAT, CatPill, DomainPill, Flip, Overlay, PassFail, StatusBadge } from "../components/ui";
 
 const VERDICT: Record<string, string> = {
-  PERCEPTION_ERROR: "The model mis-read the image (Stage 1 failed) but reasons correctly when given the true values (Stage 2 passed): the bottleneck is visual perception.",
-  REASONING_ERROR: "The model extracted the visual evidence correctly (Stage 1 passed) but failed to compute the answer from correct values: the bottleneck is reasoning / composition.",
-  COMPOUND_ERROR: "Both probes failed: the model mis-read the image AND cannot compute the answer from correct values.",
-  FORMAT_ERROR: "No parseable answer could be extracted (no <answer> tag or recoverable final answer).",
-  HALLUCINATION: "The required evidence is absent/redacted by construction, yet the model produced a confident answer instead of abstaining.",
+  PERCEPTION_ERROR: "The model misread the image, but reasoned correctly when given the true values. The bottleneck is visual perception.",
+  REASONING_ERROR: "The model extracted the visual evidence correctly, but failed to compute the answer. The bottleneck is reasoning.",
+  COMPOUND_ERROR: "Both probes failed: the model misread the image and could not compute the answer from correct values.",
+  FORMAT_ERROR: "No parseable answer could be extracted from the model response.",
+  HALLUCINATION: "The required evidence is absent or redacted, but the model answered instead of abstaining.",
   UNDIAGNOSED: "Diagnostics were disabled for this run.",
 };
 const CALLOUT: Record<string, string> = { PERCEPTION_ERROR: "perc", REASONING_ERROR: "reas", COMPOUND_ERROR: "err", FORMAT_ERROR: "err", HALLUCINATION: "pink" };
 
-/** Display-only rule text; the pass/fail verdict comes from the audit record's violations (see engine/audit.py). */
 const CHECKS: { key: string; name: string; rule: string; code: string; layer: "layer1_geometry" | "layer2_readability" | "layer3_visibility"; metric: (l: any) => string | null }[] = [
   { key: "overlap", name: "Label overlap", rule: "Layer 1 · no two text boxes intersect", code: "LABEL_OVERLAP", layer: "layer1_geometry", metric: l => l.max_label_iou == null ? null : `max IoU ${Number(l.max_label_iou).toFixed(3)}` },
   { key: "clip", name: "Edge clipping", rule: "Layer 1 · every label ≥ 4px inside canvas", code: "EDGE_CLIPPING", layer: "layer1_geometry", metric: l => l.min_edge_margin_px == null ? null : `min margin ${l.min_edge_margin_px}px` },
@@ -22,187 +22,294 @@ const CHECKS: { key: string; name: string; rule: string; code: string; layer: "l
 ];
 
 function Img({ t, showGT, tag }: { t: any; showGT: boolean; tag?: React.ReactNode }) {
-  const ents = t.spec.ground_truth_evidence.target_entities || [];
-  return <Overlay src={t.image_url} tag={tag} boxes={showGT ? ents.filter((e: any) => e.bbox && e.bbox[2] > 0).map((e: any) => ({ bbox: e.bbox, color: "#16A34A", label: e.label })) : []} />;
+  const reduceMotion = useReducedMotion();
+  const entities = t.spec.ground_truth_evidence.target_entities || [];
+  const boxes = showGT ? entities.filter((e: any) => e.bbox && e.bbox[2] > 0).map((e: any) => ({ bbox: e.bbox, color: "#16A34A", label: e.label })) : [];
+  return <motion.div
+    key={`${t.id}-${showGT}`}
+    className="vp-inspector-image-transition"
+    initial={reduceMotion ? false : { opacity: 0.35, scale: 0.99 }}
+    animate={{ opacity: 1, scale: 1 }}
+    transition={{ duration: reduceMotion ? 0 : 0.24 }}
+  >
+    <Overlay src={t.image_url} alt={`Rendered task ${t.task_id}`} tag={tag} boxes={boxes} />
+  </motion.div>;
 }
 
-/** (c) Pre-inference audit gate checks for one task. */
 function AuditChecks({ t }: { t: any }) {
-  const a = t.spec.audit_record || {};
-  const codes = new Set((a.violations || []).map((v: any) => v.code));
-  return <Card title="Pre-inference audit gate" sub="before any model saw the image"
-    right={<div className="row" style={{ gap: 6 }}><PassFail ok={a.passed} pass="ACCEPTED" fail="REJECTED" />{a.attempts_needed > 1 && <StatusBadge tone="warn">{a.attempts_needed} render attempts</StatusBadge>}</div>}>
-    {CHECKS.map(c => {
-      const layer = a[c.layer];
-      const ok = layer ? !codes.has(c.code) : null;
-      const m = layer ? c.metric(layer) : null;
-      return <div key={c.key} className="vp-check">
-        <span className={"ic " + (ok === null ? "na" : ok ? "ok" : "err")}>{ok === null ? "–" : ok ? "✓" : "✗"}</span>
-        <div style={{ minWidth: 0 }}><div className="nm">{c.name}</div><div className="ds">{c.rule}</div></div>
-        <div className="mt">{m ?? "not run"}</div>
-      </div>;
-    })}
-    <div className="vp-meta" style={{ marginTop: 10 }}>
-      {a.layer1_geometry && <span>{a.layer1_geometry.n_text_boxes} text boxes</span>}
-      {a.layer3_visibility && <span>{a.layer3_visibility.n_targets} target(s)</span>}
-      {a.layer2_readability?.scale != null && <span>scale ×{a.layer2_readability.scale}</span>}
+  const reduceMotion = useReducedMotion();
+  const audit = t.spec.audit_record || {};
+  const violations = new Set((audit.violations || []).map((v: any) => v.code));
+  return <Card className="vp-inspector-surface" title="Image quality checks" sub="Ran before model inference"
+    right={<div className="row" style={{ gap: 6 }}><PassFail ok={audit.passed} pass="ACCEPTED" fail="REJECTED" />{audit.attempts_needed > 1 && <StatusBadge tone="warn">{audit.attempts_needed} attempts</StatusBadge>}</div>}>
+    <div className="vp-inspector-checks">
+      {CHECKS.map((check, index) => {
+        const layer = audit[check.layer];
+        const passed = layer ? !violations.has(check.code) : null;
+        return <motion.div key={check.key} className="vp-check"
+          initial={reduceMotion ? false : { opacity: 0, x: -8 }}
+          whileInView={{ opacity: 1, x: 0 }}
+          viewport={{ once: true }}
+          transition={{ duration: reduceMotion ? 0 : 0.22, delay: reduceMotion ? 0 : index * 0.04 }}>
+          <span className={"ic " + (passed === null ? "na" : passed ? "ok" : "err")}>{passed === null ? "–" : passed ? "✓" : "✗"}</span>
+          <div className="vp-check-copy"><div className="nm">{check.name}</div><div className="ds">{check.rule}</div></div>
+          <div className="mt">{layer ? check.metric(layer) ?? "not measured" : "not run"}</div>
+        </motion.div>;
+      })}
+    </div>
+    <div className="vp-meta vp-inspector-audit-meta">
+      {audit.layer1_geometry && <span>{audit.layer1_geometry.n_text_boxes} text boxes</span>}
+      {audit.layer3_visibility && <span>{audit.layer3_visibility.n_targets} target(s)</span>}
+      {audit.layer2_readability?.scale != null && <span>scale ×{audit.layer2_readability.scale}</span>}
     </div>
   </Card>;
 }
 
-/** (b) Deterministic ground truth vs. parsed model answer. */
-const prettyJson = (s: string) => { try { return JSON.stringify(JSON.parse(s), null, 2); } catch { return s; } };
+const prettyJson = (value: string) => {
+  try { return JSON.stringify(JSON.parse(value), null, 2); } catch { return value; }
+};
 
 function Grading({ t, r }: { t: any; r: any }) {
-  const ok = r ? !!r.is_correct : null;
-  return <Card title="Ground truth vs. model answer" right={r ? <CatPill cat={r.failure_category} correct={!!r.is_correct} /> : <StatusBadge>no result</StatusBadge>}>
-    <div className="vp-label">Question</div>
-    <div style={{ fontWeight: 600, marginBottom: 14 }}>{t.question}</div>
-    <div className="vp-compare">
-      <div><div className="vp-label">Deterministic ground truth</div><div className="vp-mono-box lg">{t.ground_truth}</div></div>
-      <span className="vs">vs</span>
-      <div><div className="vp-label">Model parsed answer</div><div className={"vp-mono-box lg" + (ok === null ? "" : ok ? " ok" : " err")}>{r?.parsed_answer ?? "–"}</div></div>
+  const correct = r ? !!r.is_correct : null;
+  return <Card className="vp-inspector-surface vp-inspector-grading"
+    title="Answer check" right={r ? <CatPill cat={r.failure_category} correct={!!r.is_correct} /> : <StatusBadge>no result</StatusBadge>}>
+    <div className="vp-inspector-question"><span className="vp-label">Question</span><p>{t.question}</p></div>
+    <div className="vp-answer-compare">
+      <div><span className="vp-label">Expected answer</span><div className="vp-answer-value is-expected">{t.ground_truth}</div></div>
+      <span className="vp-answer-arrow" aria-hidden="true">→</span>
+      <div><span className="vp-label">Model answer</span><div className={`vp-answer-value${correct === null ? "" : correct ? " is-correct" : " is-incorrect"}`}>{r?.parsed_answer ?? "No answer"}</div></div>
     </div>
-    <div className="vp-meta" style={{ margin: "10px 0 12px" }}>
-      <span>type {t.spec.answer_type}</span>{t.spec.tolerance > 0 && <span>tol ±{t.spec.tolerance}</span>}
-      {t.is_unanswerable && <span>evidence redacted</span>}
-      <span>{r ? `${r.latency_ms} ms${r.cached ? " (cached)" : ""}` : "–"}</span>
+    <div className="vp-meta vp-inspector-answer-meta">
+      <span>Type {t.spec.answer_type}</span>{t.spec.tolerance > 0 && <span>Tolerance ±{t.spec.tolerance}</span>}
+      {t.is_unanswerable && <span>Evidence redacted</span>}
+      <span>{r ? `${r.latency_ms} ms${r.cached ? " (cached)" : ""}` : "No latency"}</span>
       {r && <span>{r.tokens_used ?? 0} tokens</span>}
     </div>
-    {r?.blocked_reason && <div className="vp-callout err" style={{ marginBottom: 10 }}><b>No usable answer:</b><span>{r.blocked_reason}</span></div>}
-    {r && <><div className="vp-label">Raw model output</div><pre className="vp-mono-box dark">{r.raw_response || "(empty)"}</pre></>}
-    {r?.raw_api_json && <details style={{ marginTop: 10 }}>
-      <summary className="vp-label" style={{ cursor: "pointer" }}>Raw provider API response (JSON)</summary>
-      <pre className="vp-mono-box dark" style={{ maxHeight: 360, overflow: "auto", fontSize: 11 }}>{prettyJson(r.raw_api_json)}</pre>
+    {r?.blocked_reason && <div className="vp-inspector-blocked"><b>No usable answer</b><span>{r.blocked_reason}</span></div>}
+    {r && <details className="vp-inspector-raw">
+      <summary>Raw model output{r.raw_api_json ? " and provider response" : ""}</summary>
+      <pre className="vp-mono-box dark">{r.raw_response || "(empty)"}</pre>
+      {r.raw_api_json && <pre className="vp-mono-box dark">{prettyJson(r.raw_api_json)}</pre>}
     </details>}
   </Card>;
 }
 
-/** (d) 2-stage perception-vs-reasoning probe. */
 function Probe({ t, r }: { t: any; r: any }) {
-  const ev = t.spec.ground_truth_evidence;
+  const evidence = t.spec.ground_truth_evidence;
   const ran = r && !r.is_correct && r.stage1_correct !== null && r.stage1_correct !== undefined;
-  const why = !r ? "no result for this model" : r.is_correct ? "not triggered — answer was correct" : "skipped for this failure type";
-  const s1 = ran ? !!r.stage1_correct : null, s2 = ran && r.stage2_correct !== null && r.stage2_correct !== undefined ? !!r.stage2_correct : null;
-  const cls = (ok: boolean | null) => "vp-stage " + (ok === null ? "na" : ok ? "ok" : "err");
-  return <Card title="2-stage perception vs. reasoning probe">
-    <div className="vp-grid-2" style={{ gap: 12 }}>
-      <div className={cls(s1)}>
-        <div className="vp-stage-hd"><b>Stage 1 · Perception</b><PassFail ok={s1} na="n/a" /></div>
-        <div className="small mute">With image: can the model read the evidence?</div>
-        <div className="vp-mono-box soft">{ev.perception_prompt || "–"}</div>
-        <div className="vp-label" style={{ margin: 0 }}>Model read</div>
-        <div className="vp-mono-box">{ran ? r.stage1_perception_response : why}</div>
-        <div className="vp-label" style={{ margin: 0 }}>True values</div>
-        <div className="vp-mono-box ok">{JSON.stringify(ev.perception_values)}</div>
-      </div>
-      <div className={cls(s2)}>
-        <div className="vp-stage-hd"><b>Stage 2 · Reasoning</b><PassFail ok={s2} na="n/a" /></div>
-        <div className="small mute">Text only, given true values: can it compute the answer?</div>
-        <div className="vp-mono-box soft">{ev.reasoning_prompt || "–"}</div>
-        <div className="vp-label" style={{ margin: 0 }}>Model answer</div>
-        <div className="vp-mono-box">{ran ? (r.stage2_reasoning_response || "–") : why}</div>
-        <div className="vp-label" style={{ margin: 0 }}>Expected</div>
-        <div className="vp-mono-box ok">{t.ground_truth}</div>
-      </div>
+  const skipped = !r ? "No result for this model" : r.is_correct ? "Not needed — the answer was correct" : "Skipped for this failure type";
+  const stage1 = ran ? !!r.stage1_correct : null;
+  const stage2 = ran && r.stage2_correct !== null && r.stage2_correct !== undefined ? !!r.stage2_correct : null;
+  const stageClass = (passed: boolean | null) => `vp-stage ${passed === null ? "na" : passed ? "ok" : "err"}`;
+  return <Card className="vp-inspector-surface vp-inspector-probe" title="Find the bottleneck" sub="Two-stage diagnostic probe">
+    <div className="vp-inspector-stage-grid">
+      <section className={stageClass(stage1)}>
+        <header className="vp-stage-hd"><b>01 · Perception</b><PassFail ok={stage1} na="n/a" /></header>
+        <p className="small mute">Can it read the evidence in the image?</p>
+        <div className="vp-probe-result"><span>Model read</span><b>{ran ? r.stage1_perception_response || "No readable response" : skipped}</b></div>
+        <div className="vp-probe-result is-truth"><span>True values</span><b>{JSON.stringify(evidence.perception_values)}</b></div>
+        <details className="vp-inspector-prompt"><summary>Show diagnostic prompt</summary><div className="vp-mono-box soft">{evidence.perception_prompt || "–"}</div></details>
+      </section>
+      <section className={stageClass(stage2)}>
+        <header className="vp-stage-hd"><b>02 · Reasoning</b><PassFail ok={stage2} na="n/a" /></header>
+        <p className="small mute">Given the true values, can it compute the answer?</p>
+        <div className="vp-probe-result"><span>Model answer</span><b>{ran ? r.stage2_reasoning_response || "No answer" : skipped}</b></div>
+        <div className="vp-probe-result is-truth"><span>Expected</span><b>{t.ground_truth}</b></div>
+        <details className="vp-inspector-prompt"><summary>Show diagnostic prompt</summary><div className="vp-mono-box soft">{evidence.reasoning_prompt || "–"}</div></details>
+      </section>
     </div>
-    {r && !r.is_correct && <div className={"vp-callout " + (CALLOUT[r.failure_category] || "")} style={{ marginTop: 12 }}>
-      <CatPill cat={r.failure_category} correct={false} /><span>{VERDICT[r.failure_category] || "–"}</span></div>}
-    {!!r?.is_correct && <div className="vp-callout ok" style={{ marginTop: 12 }}><StatusBadge tone="ok" dot>Pass</StatusBadge><span>Answered correctly — the diagnostic probe only runs on failures.</span></div>}
   </Card>;
 }
 
 export default function InspectorPage({ ds }: { ds: string }) {
+  const reduceMotion = useReducedMotion();
   const [runs, setRuns] = useState<any[]>([]);
-  const [f, setF] = useState<any>({ run_id: "", domain: "", difficulty: "", outcome: "failed", category: "" });
-  const [list, setList] = useState<any[]>([]);
-  const [sel, setSel] = useState<string>("");
-  const [t, setT] = useState<any>(null);
+  const [filters, setFilters] = useState<any>({ run_id: "", domain: "", difficulty: "", outcome: "failed", category: "" });
+  const [tasks, setTasks] = useState<any[]>([]);
+  const [tasksLoading, setTasksLoading] = useState(true);
+  const [selectedId, setSelectedId] = useState("");
+  const [task, setTask] = useState<any>(null);
   const [twin, setTwin] = useState<any>(null);
+  const [taskLoading, setTaskLoading] = useState(false);
+  const [error, setError] = useState("");
   const [mode, setMode] = useState("A");
-  const [showGT, setShowGT] = useState(true);
-  useEffect(() => { api.evals(ds).then(r => { const c = r.filter((x: any) => (x.n_done ?? 0) > 0 || x.status === "completed"); setRuns(c); setF((p: any) => ({ ...p, run_id: c[0]?.id || "" })); }); }, [ds]);
-  useEffect(() => { api.inspector({ dataset_id: ds, ...f }).then(l => { setList(l); if (!l.find((x: any) => x.id === sel)) setSel(l[0]?.id || ""); }); }, [ds, f]);
-  useEffect(() => {
-    if (!sel) { setT(null); return; }
-    api.task(sel).then(x => { setT(x); setMode("A"); setTwin(null); if (x.twin_id) api.task(x.twin_id).then(setTwin); });
-  }, [sel]);
-  const set = (k: string, v: any) => setF({ ...f, [k]: v });
-  const res = (task: any) => task?.results?.find((r: any) => r.run_id === f.run_id);
-  const [A, B] = t && twin ? (t.counterfactual_role === "A" ? [t, twin] : [twin, t]) : [t, null];
-  const shown = mode === "B" && B ? B : mode === "A" && A ? A : t;
-  const r = res(shown);
-  const diff = mode === "Side-by-Side Diff" && B;
-  const sel_ = (k: string, opts: [string, string][]) => <select value={f[k]} onChange={e => set(k, e.target.value)}>{opts.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>;
+  const [showEvidence, setShowEvidence] = useState(true);
 
-  return <div className="vp-stack">
-    <Card><div className="vp-toolbar">
-      {sel_("run_id", runs.length ? runs.map(r => [r.id, `Model: ${r.model_name}${r.status === "completed" ? "" : ` (${r.n_done}/${r.n_total})`}`]) : [["", "no runs"]])}
-      {sel_("domain", [["", "All domains"], ["chart", "Charts"], ["document", "Documents"], ["spatial", "Spatial"]])}
-      {sel_("difficulty", [["", "All difficulties"], ["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"]])}
-      {sel_("outcome", [["all", "All outcomes"], ["failed", "Failed only"], ["cf_flips", "Counterfactual flips"], ["counterfactual", "All CF twins"], ["unanswerable", "Unanswerable"]])}
-      {sel_("category", [["", "Any failure category"], ...Object.keys(CAT).filter(k => k !== "NONE").map(k => [k, CAT[k][0]] as [string, string])])}
-      <span className="sp" /><StatusBadge tone="info">{list.length} tasks</StatusBadge>
-    </div></Card>
+  useEffect(() => {
+    let active = true;
+    api.evals(ds).then(results => {
+      if (!active) return;
+      const available = results.filter((run: any) => (run.n_done ?? 0) > 0 || run.status === "completed");
+      setRuns(available);
+      setFilters((previous: any) => ({ ...previous, run_id: available[0]?.id || "" }));
+    }).catch(e => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [ds]);
+
+  useEffect(() => {
+    let active = true;
+    setTasksLoading(true);
+    api.inspector({ dataset_id: ds, ...filters }).then(results => {
+      if (!active) return;
+      setTasks(results);
+      if (!results.some((item: any) => item.id === selectedId)) setSelectedId(results[0]?.id || "");
+    }).catch(e => { if (active) setError(e.message); })
+      .finally(() => { if (active) setTasksLoading(false); });
+    return () => { active = false; };
+  }, [ds, filters]);
+
+  useEffect(() => {
+    if (!selectedId) { setTask(null); setTwin(null); setTaskLoading(false); return; }
+    let active = true;
+    setTaskLoading(true);
+    setError("");
+    api.task(selectedId).then(async selected => {
+      if (!active) return;
+      setTask(selected);
+      setMode("A");
+      setTwin(null);
+      if (selected.twin_id) {
+        try {
+          const paired = await api.task(selected.twin_id);
+          if (active) setTwin(paired);
+        } catch (e: any) {
+          if (active) setError(e.message);
+        }
+      }
+    }).catch(e => { if (active) setError(e.message); })
+      .finally(() => { if (active) setTaskLoading(false); });
+    return () => { active = false; };
+  }, [selectedId]);
+
+  const updateFilter = (key: string, value: string) => setFilters((previous: any) => ({ ...previous, [key]: value }));
+  const resultFor = (item: any) => item?.results?.find((result: any) => result.run_id === filters.run_id);
+  const [imageA, imageB] = task && twin ? (task.counterfactual_role === "A" ? [task, twin] : [twin, task]) : [task, null];
+  const shown = mode === "B" && imageB ? imageB : mode === "A" && imageA ? imageA : task;
+  const result = resultFor(shown);
+  const isDiff = mode === "Side-by-Side Diff" && imageB;
+  const activeFilters = Number(!!filters.domain) + Number(!!filters.difficulty) + Number(filters.outcome !== "all") + Number(!!filters.category);
+  const filter = (key: string, label: string, options: [string, string][]) => (
+    <label className="vp-inspector-filter" key={key}><span>{label}</span>
+      <select value={filters[key]} onChange={e => updateFilter(key, e.target.value)}>{options.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>
+    </label>
+  );
+  const runOptions: [string, string][] = runs.length
+    ? runs.map(run => [run.id, `${run.model_name}${run.status === "completed" ? "" : ` (${run.n_done}/${run.n_total})`}`] as [string, string])
+    : [["", "No model runs"]];
+
+  return <div className="vp-inspector">
+    <header className="vp-inspector-heading">
+      <div><span className="vp-inspector-eyebrow">MODEL DIAGNOSTICS</span>
+        <h1>Understand why a model answered this way</h1>
+        <p>Compare the visual evidence with the answer, then trace the failure.</p>
+      </div>
+      <span className="vp-inspector-result-count">{tasks.length} matching tasks</span>
+    </header>
+
+    <section className="vp-inspector-controls" aria-label="Select model run and filter tasks">
+      {filter("run_id", "Model run", runOptions)}
+      <details className="vp-inspector-filter-details">
+        <summary>Refine tasks <span>{activeFilters ? `${activeFilters} active` : "No filters"}</span></summary>
+        <div className="vp-inspector-filter-grid">
+          {filter("domain", "Domain", [["", "All domains"], ["chart", "Charts"], ["document", "Documents"], ["spatial", "Spatial"]])}
+          {filter("difficulty", "Difficulty", [["", "All difficulties"], ["easy", "Easy"], ["medium", "Medium"], ["hard", "Hard"]])}
+          {filter("outcome", "Outcome", [["all", "All outcomes"], ["failed", "Failed only"], ["cf_flips", "Counterfactual flips"], ["counterfactual", "All CF twins"], ["unanswerable", "Unanswerable"]])}
+          {filter("category", "Failure category", [["", "Any category"], ...Object.keys(CAT).filter(key => key !== "NONE").map(key => [key, CAT[key][0]] as [string, string])])}
+          <button type="button" className="vp-inspector-clear" disabled={!activeFilters} onClick={() => setFilters((previous: any) => ({ ...previous, domain: "", difficulty: "", outcome: "all", category: "" }))}>Clear filters</button>
+        </div>
+      </details>
+      {error && <div className="vp-inspector-error" role="alert">{error}</div>}
+    </section>
 
     <div className="vp-inspector-layout">
-      <div className="list">{list.length === 0 && <div className="empty">No tasks match.</div>}
-        {list.map(x => <div key={x.id} className={"tc" + (x.id === sel ? " on" : "")} onClick={() => setSel(x.id)}>
-          <img src={x.image_url} alt="" /><div className="col" style={{ gap: 4 }}>
-            <span className="mono small" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{x.task_id}</span>
-            <div className="row" style={{ gap: 4, flexWrap: "wrap" }}><DomainPill d={x.domain} /><CatPill cat={x.failure_category} correct={x.is_correct} />{x.cf_flip && <StatusBadge tone="warn">flip</StatusBadge>}</div>
-          </div></div>)}
-      </div>
-
-      {!t ? <Card><div className="empty">Select a task.</div></Card> : <div className="vp-stack">
-        <Card>
-          <div className="row" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
-            <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
-              <b className="mono" style={{ fontSize: 15 }}>{shown.task_id}</b>
-              <DomainPill d={shown.domain} /><DomainPill d={shown.difficulty} /><DomainPill d={shown.task_type} />
-              {shown.is_counterfactual && <Flip />}{shown.is_unanswerable && <StatusBadge tone="pink">unanswerable</StatusBadge>}
-            </div>
-            <div className="vp-meta"><span>seed {shown.spec.seed}</span><span>sha {shown.spec.image_sha256.slice(0, 12)}…</span></div>
-          </div>
-        </Card>
-
-        <div className="vp-inspector-panels">
-          {/* (a) rendered image + counterfactual A/B toggle */}
-          <Card title="Rendered image" style={diff ? { gridColumn: "1 / -1" } : undefined}
-            right={<div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-              {twin && <div className="seg">{[["A", "Image A"], ["B", "Image B"], ["Side-by-Side Diff", "Side-by-side"]].map(([m, l]) => <button key={m} className={mode === m ? "on" : ""} onClick={() => setMode(m)}>{l}</button>)}</div>}
-              <label className="toggle small" style={{ margin: 0 }}><input type="checkbox" checked={showGT} onChange={e => setShowGT(e.target.checked)} /> GT boxes</label></div>}>
-            {diff ? <>
-              <div className="vp-grid-2">{[A, B].map(x => <div key={x.id}>
-                <Img t={x} showGT={showGT} tag={`Image ${x.counterfactual_role}`} />
-                <div className="vp-image-caption"><span className="mute">GT</span><b className="mono">{x.ground_truth}</b><span className="mute">· model</span><b className="mono">{res(x)?.parsed_answer ?? "–"}</b><CatPill cat={res(x)?.failure_category} correct={res(x) ? !!res(x).is_correct : null} /></div>
-              </div>)}</div>
-              <div className="vp-callout flip" style={{ marginTop: 12, alignItems: "center", flexWrap: "wrap" }}>
-                <b style={{ color: "var(--flip)" }}>Single mutated parameter:</b><span>{B.mutation}</span><span className="sp" />
-                {res(A) && res(B) && <StatusBadge tone={res(A).is_correct && res(B).is_correct ? "ok" : "err"} dot>
-                  {res(A).is_correct && res(B).is_correct ? "model tracked the visual change" : res(A).is_correct ? "correct on A, did not flip on B (prior/shortcut)" : "failed on A"}</StatusBadge>}
-              </div>
-            </> : <>
-              <Img t={shown} showGT={showGT} tag={twin ? `Image ${shown.counterfactual_role}` : undefined} />
-              {twin && shown.mutation && <div className="vp-image-caption"><StatusBadge tone="warn">mutation</StatusBadge><span className="mute">{shown.mutation}</span></div>}
-              {twin && !shown.mutation && B?.mutation && <div className="vp-image-caption"><StatusBadge tone="warn">twin B differs by</StatusBadge><span className="mute">{B.mutation}</span></div>}
-            </>}
-          </Card>
-          {/* (b) deterministic ground truth vs. model answer */}
-          <Grading t={shown} r={r} />
-          {/* (c) pre-inference audit checks */}
-          <AuditChecks t={shown} />
-          {/* (d) 2-stage perception-vs-reasoning probe */}
-          <Probe t={shown} r={r} />
+      <aside className="vp-inspector-nav" aria-label="Tasks matching filters">
+        <header className="vp-inspector-nav-heading"><h2>Tasks</h2><span>{tasks.length}</span></header>
+        <div className="vp-inspector-task-list">
+          {tasksLoading ? <div className="vp-inspector-list-loading">{[0, 1, 2, 3].map(i => <div key={i} />)}</div>
+            : tasks.length === 0 ? <div className="vp-inspector-empty">No tasks match these filters.</div>
+              : <AnimatePresence initial={false}>{tasks.map((item, index) => <motion.button
+                type="button" layout key={item.id}
+                className={`vp-inspector-task${item.id === selectedId ? " is-selected" : ""}`}
+                aria-pressed={item.id === selectedId}
+                initial={reduceMotion ? false : { opacity: 0, x: -8 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={reduceMotion ? undefined : { opacity: 0, x: -6 }}
+                whileHover={reduceMotion ? undefined : { x: 2 }}
+                transition={{ duration: reduceMotion ? 0 : 0.18, delay: reduceMotion ? 0 : Math.min(index * 0.025, 0.15) }}
+                onClick={() => setSelectedId(item.id)}
+              >
+                <img src={item.image_url} alt="" loading="lazy" />
+                <span className="vp-inspector-task-copy"><b className="mono">{item.task_id}</b>
+                  <span><DomainPill d={item.domain} /><CatPill cat={item.failure_category} correct={item.is_correct} />{item.cf_flip && <Flip />}</span>
+                </span>
+              </motion.button>)}</AnimatePresence>}
         </div>
+      </aside>
 
-        <Card title="All models on this task">
-          <div className="vp-table-wrap"><table className="vp-table"><thead><tr><th>Model</th><th>Answer</th><th>Outcome</th><th>Stage 1</th><th>Stage 2</th><th className="n">Latency</th></tr></thead>
-            <tbody>{shown.results.map((x: any) => <tr key={x.id}><td><b>{x.model_name}</b></td><td className="mono">{x.parsed_answer ?? "–"}</td><td><CatPill cat={x.failure_category} correct={!!x.is_correct} /></td>
-              <td><PassFail ok={x.stage1_correct === null ? null : !!x.stage1_correct} /></td><td><PassFail ok={x.stage2_correct === null ? null : !!x.stage2_correct} /></td><td className="n">{x.latency_ms}ms</td></tr>)}
-              {shown.results.length === 0 && <tr><td colSpan={6} className="mute">No model has been run on this task.</td></tr>}</tbody></table></div>
-        </Card>
-      </div>}
+      <main className="vp-inspector-report">
+        {taskLoading ? <div className="vp-inspector-report-loading"><div /><div /><div /></div>
+          : error && !shown ? <div className="vp-inspector-empty" role="alert">{error}</div>
+            : !shown ? <div className="vp-inspector-empty">Choose a task to inspect its evidence and model response.</div>
+              : <AnimatePresence mode="wait" initial={false}>
+                <motion.article key={`${selectedId}-${mode}`} className="vp-inspector-case"
+                  initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={reduceMotion ? undefined : { opacity: 0, y: -5 }}
+                  transition={{ duration: reduceMotion ? 0 : 0.2 }}>
+                  <header className="vp-inspector-case-heading">
+                    <div><span className="vp-inspector-eyebrow">SELECTED TASK</span>
+                      <h2>{shown.task_id}</h2>
+                      <div className="vp-inspector-tags"><DomainPill d={shown.domain} /><DomainPill d={shown.difficulty} /><DomainPill d={shown.task_type} />
+                        {shown.is_counterfactual && <Flip />}{shown.is_unanswerable && <StatusBadge tone="pink">unanswerable</StatusBadge>}</div>
+                    </div>
+                    <div className="vp-inspector-meta"><span>Seed <b>{shown.spec.seed}</b></span><span>Image <code>{shown.spec.image_sha256.slice(0, 12)}…</code></span></div>
+                  </header>
+
+                  {result && !result.is_correct ? <div className={`vp-inspector-verdict is-${CALLOUT[result.failure_category] || "err"}`}>
+                    <span className="vp-verdict-mark" aria-hidden="true">!</span>
+                    <div><b>{CAT[result.failure_category]?.[0] || "Model failure"}</b><p>{VERDICT[result.failure_category] || "The model response did not match the expected answer."}</p></div>
+                    <CatPill cat={result.failure_category} correct={false} />
+                  </div> : result?.is_correct ? <div className="vp-inspector-verdict is-success">
+                    <span className="vp-verdict-mark" aria-hidden="true">✓</span><div><b>Correct answer</b><p>The response matched the expected answer; diagnostic probes are not needed.</p></div>
+                  </div> : <div className="vp-inspector-verdict is-neutral">
+                    <span className="vp-verdict-mark" aria-hidden="true">i</span><div><b>No model result for this run</b><p>This task is available, but this model has not returned an answer.</p></div>
+                  </div>}
+
+                  <div className="vp-inspector-panels">
+                    <Card className="vp-inspector-surface vp-inspector-image-panel" title="Visual evidence" sub="Green outlines mark answer evidence"
+                      right={<div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                        {twin && <div className="vp-inspector-mode-tabs" role="group" aria-label="Counterfactual view">{[["A", "Image A"], ["B", "Image B"], ["Side-by-Side Diff", "Compare"]].map(([value, label]) => <button type="button" key={value} aria-pressed={mode === value} className={mode === value ? "on" : ""} onClick={() => setMode(value)}>{label}</button>)}</div>}
+                        <label className="toggle small" style={{ margin: 0 }}><input type="checkbox" checked={showEvidence} onChange={e => setShowEvidence(e.target.checked)} /> Evidence</label>
+                      </div>}>
+                      {isDiff ? <>
+                        <div className="vp-inspector-diff-grid">{[imageA, imageB].map(image => <div key={image.id} className="vp-inspector-diff-item">
+                          <span className="vp-inspector-diff-label">Image {image.counterfactual_role}</span><Img t={image} showGT={showEvidence} />
+                          <div className="vp-image-caption"><span className="mute">Expected</span><b className="mono">{image.ground_truth}</b><span className="mute">· model</span><b className="mono">{resultFor(image)?.parsed_answer ?? "–"}</b><CatPill cat={resultFor(image)?.failure_category} correct={resultFor(image) ? !!resultFor(image).is_correct : null} /></div>
+                        </div>)}</div>
+                        <div className="vp-counterfactual-note"><b>Changed parameter:</b> {imageB.mutation}
+                          {resultFor(imageA) && resultFor(imageB) && <StatusBadge tone={resultFor(imageA).is_correct && resultFor(imageB).is_correct ? "ok" : "err"} dot>
+                            {resultFor(imageA).is_correct && resultFor(imageB).is_correct ? "Tracked the visual change" : resultFor(imageA).is_correct ? "Did not track the change in B" : "Failed on A"}</StatusBadge>}
+                        </div>
+                      </> : <>
+                        <Img t={shown} showGT={showEvidence} tag={twin ? `Image ${shown.counterfactual_role}` : undefined} />
+                        {twin && (shown.mutation || imageB?.mutation) && <div className="vp-image-caption"><StatusBadge tone="warn">Counterfactual change</StatusBadge><span className="mute">{shown.mutation || imageB?.mutation}</span></div>}
+                      </>}
+                    </Card>
+                    <Grading t={shown} r={result} />
+                    <AuditChecks t={shown} />
+                    <Probe t={shown} r={result} />
+                  </div>
+
+                  <details className="vp-inspector-models">
+                    <summary>Compare all models on this task <span>{shown.results.length}</span></summary>
+                    <div className="vp-table-wrap"><table className="vp-table"><thead><tr><th>Model</th><th>Answer</th><th>Outcome</th><th>Stage 1</th><th>Stage 2</th><th className="n">Latency</th></tr></thead>
+                      <tbody>{shown.results.map((item: any) => <tr key={item.id}><td><b>{item.model_name}</b></td><td className="mono">{item.parsed_answer ?? "–"}</td><td><CatPill cat={item.failure_category} correct={!!item.is_correct} /></td>
+                        <td><PassFail ok={item.stage1_correct === null ? null : !!item.stage1_correct} /></td><td><PassFail ok={item.stage2_correct === null ? null : !!item.stage2_correct} /></td><td className="n">{item.latency_ms}ms</td></tr>)}
+                        {shown.results.length === 0 && <tr><td colSpan={6} className="mute">No model has been run on this task.</td></tr>}</tbody></table></div>
+                  </details>
+                </motion.article>
+              </AnimatePresence>}
+      </main>
     </div>
   </div>;
 }

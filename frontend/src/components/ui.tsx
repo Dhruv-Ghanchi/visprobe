@@ -1,4 +1,5 @@
 import React from "react";
+import { theme } from "../theme";
 
 /** Failure category -> [label, fg, bg]. Kept as a tuple for backwards compatibility (OverviewPage reads [0]/[2]). */
 export const CAT: Record<string, [string, string, string]> = {
@@ -32,26 +33,61 @@ export const CAT_TONE: Record<string, Tone> = {
   FORMAT_ERROR: "err", HALLUCINATION: "pink", UNDIAGNOSED: "neutral",
 };
 
+const TONE_CLASS: Record<Tone, string> = {
+  ok: theme.badgeSuccess,
+  pass: theme.badgeSuccess,
+  err: theme.badgeDanger,
+  fail: theme.badgeDanger,
+  warn: theme.badgeWarning,
+  perc: "inline-flex items-center rounded-full bg-orange-50 px-2.5 py-0.5 text-xs font-medium text-orange-700 ring-1 ring-inset ring-orange-600/20",
+  reas: "inline-flex items-center rounded-full bg-purple-50 px-2.5 py-0.5 text-xs font-medium text-purple-700 ring-1 ring-inset ring-purple-600/20",
+  pink: "inline-flex items-center rounded-full bg-pink-50 px-2.5 py-0.5 text-xs font-medium text-pink-700 ring-1 ring-inset ring-pink-600/20",
+  info: theme.badgePrimary,
+  neutral: theme.badgeNeutral,
+};
+
 /** Status badge. Content via `children` or `label`. */
 export function StatusBadge({ tone = "neutral", children, label, title, dot, size }: { tone?: Tone; children?: React.ReactNode; label?: React.ReactNode; title?: string; dot?: boolean; size?: "lg" }) {
-  const [c, bg, line] = TONE[tone] || TONE.neutral;
-  return <span className={"vp-badge" + (size ? " " + size : "")} title={title} style={{ color: c, background: bg, borderColor: line }}>{dot && <i className="dot" />}{children ?? label}</span>;
+  const cls = TONE_CLASS[tone] || TONE_CLASS.neutral;
+  return (
+    <span className={`${cls} ${size === "lg" ? "px-3 py-1 text-sm" : ""} gap-1.5 whitespace-nowrap`} title={title}>
+      {dot && <span className="h-1.5 w-1.5 rounded-full bg-current" />}
+      {children ?? label}
+    </span>
+  );
 }
 
 export function SectionHeader({ title, description, actions }: { title: React.ReactNode; description?: React.ReactNode; actions?: React.ReactNode }) {
-  return <div className="vp-section-header">
-    <div style={{ minWidth: 0 }}><h1 className="vp-section-title">{title}</h1>{description && <p className="vp-section-desc">{description}</p>}</div>
-    {actions && <div className="vp-section-actions">{actions}</div>}
-  </div>;
+  return (
+    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <h1 className={theme.h1}>{title}</h1>
+        {description && <p className={`${theme.muted} mt-1`}>{description}</p>}
+      </div>
+      {actions && <div className="flex flex-wrap items-center gap-2 shrink-0">{actions}</div>}
+    </div>
+  );
 }
+
 export function KpiCard({ label, value, meta, badge }: { label: React.ReactNode; value: React.ReactNode; meta?: React.ReactNode; badge?: { text: React.ReactNode; tone?: Tone } }) {
-  return <div className="vp-card vp-kpi">
-    <div className="vp-kpi-top"><span className="vp-kpi-label">{label}</span>{badge && <StatusBadge tone={badge.tone}>{badge.text}</StatusBadge>}</div>
-    <div className="vp-kpi-value">{value}</div>
-    {meta && <div className="vp-kpi-meta">{meta}</div>}
-  </div>;
+  return (
+    <div className={`${theme.card} flex flex-col justify-between gap-2`}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">{label}</span>
+        {badge && <StatusBadge tone={badge.tone}>{badge.text}</StatusBadge>}
+      </div>
+      <div className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">{value}</div>
+      {meta && <div className="text-xs text-slate-500">{meta}</div>}
+    </div>
+  );
 }
-export const EmptyState = ({ message, children }: { message?: React.ReactNode; children?: React.ReactNode }) => <div className="vp-empty">{message}{children}</div>;
+
+export const EmptyState = ({ message, children }: { message?: React.ReactNode; children?: React.ReactNode }) => (
+  <div className={`${theme.card} py-10 text-center text-sm text-slate-500`}>
+    {message}
+    {children}
+  </div>
+);
 /** PASS / FAIL / n/a badge. `ok === null|undefined` renders n/a. */
 export const PassFail = ({ ok, pass = "PASS", fail = "FAIL", na = "n/a" }: { ok: boolean | null | undefined; pass?: string; fail?: string; na?: string }) =>
   ok === null || ok === undefined ? <StatusBadge tone="neutral">{na}</StatusBadge> : <StatusBadge tone={ok ? "ok" : "err"} dot>{ok ? pass : fail}</StatusBadge>;
@@ -69,8 +105,16 @@ export const DomainPill = ({ d }: { d: string }) => <StatusBadge tone="neutral">
 export const Flip = () => <StatusBadge tone="warn">CF twin</StatusBadge>;
 
 export const Card = ({ title, sub, children, right, style, className }: { title?: React.ReactNode; sub?: React.ReactNode; children?: React.ReactNode; right?: React.ReactNode; style?: React.CSSProperties; className?: string }) => (
-  <section className={"vp-card" + (className ? " " + className : "")} style={style}>
-    {(title || right) && <div className="vp-card-hd"><h3>{title}{sub && <span className="vp-card-sub">{sub}</span>}</h3>{right}</div>}
+  <section className={`${theme.card} ${className || ""}`} style={style}>
+    {(title || right) && (
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+        <h3 className={theme.h2}>
+          {title}
+          {sub && <span className="ml-2 text-xs font-normal text-slate-500">{sub}</span>}
+        </h3>
+        {right && <div className="flex items-center gap-2">{right}</div>}
+      </div>
+    )}
     {children}
   </section>
 );
@@ -79,9 +123,9 @@ export const pct = (v: any) => (v === null || v === undefined ? "–" : `${v}%`)
 /** Image with SVG overlay in the image's own 1024x768 pixel space. */
 export function Overlay({ src, boxes = [], alt = "", tag }: { src: string; boxes?: { bbox: number[]; color: string; label?: string; dash?: boolean }[]; alt?: string; tag?: React.ReactNode }) {
   return (
-    <div className="vp-image-frame">
-      <img src={src} alt={alt} loading="lazy" />
-      <svg viewBox="0 0 1024 768" preserveAspectRatio="none">
+    <div className="relative overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
+      <img src={src} alt={alt} loading="lazy" className="block w-full h-auto" />
+      <svg viewBox="0 0 1024 768" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
         {boxes.map((b, i) => {
           const [x1, y1, x2, y2] = b.bbox;
           return <g key={i}>
@@ -90,7 +134,7 @@ export function Overlay({ src, boxes = [], alt = "", tag }: { src: string; boxes
           </g>;
         })}
       </svg>
-      {tag && <span className="vp-frame-tag">{tag}</span>}
+      {tag && <span className="absolute top-2 right-2 rounded-md bg-slate-900/75 px-2 py-0.5 text-xs font-medium text-white backdrop-blur-xs">{tag}</span>}
     </div>
   );
 }
